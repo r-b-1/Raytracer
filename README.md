@@ -42,9 +42,29 @@ Controls for the interactive OpenGL rasterizer (`buildVCPkg/OpenGL/glfwExample`)
 | `Z` / `X` | shrink / grow the bunny |
 | `R` | toggle the bunny's continuous spin about Y |
 | `1` / `2` / `3` | Lambertian / Blinn-Phong / Normal shading |
+| `4` / `5` | texture demos: textured quad / texture atlas (the same key returns to the scene) |
 | `P` / `O` | perspective / orthographic projection |
 | `Y` | print the current frames per second |
 | `Esc` | quit |
+
+While a texture demo is on screen, the model matrix keys (`Left` / `Right` / `Up` / `Down`, `Z` / `X`, `R`) act on that demo's object instead of the bunny. The demos also switch to Blinn-Phong, since that is the shader that samples a texture.
+
+## Texture mapping
+
+The Blinn-Phong fragment shader replaces the diffuse coefficient of the lighting model with a texture lookup, so the texel under each fragment becomes its albedo.
+
+The maps live in `assets` next to `bunny.obj` and are loaded once at start-up (`OpenGL/Texture.cpp`):
+
+| File | Used by |
+|---|---|
+| `textureMap.png` | the textured quad demo (the whole map on one quad) |
+| `textureAtlas.png` | the atlas demo (two box faces, one atlas quadrant each, in a single VBO) |
+
+Every mesh carries `position + normal + uv` in one interleaved VBO, and the vertex shader passes the interpolated uv to the fragment shader.
+
+| Textured quad | Texture atlas |
+|---|---|
+| ![Textured quad](texture_quad.png) | ![Texture atlas](texture_atlas.png) |
 
 ## Side-by-side comparison
 

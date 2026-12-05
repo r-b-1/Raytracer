@@ -1,7 +1,8 @@
 include_directories(${CMAKE_SOURCE_DIR}/src)
 
 add_executable (glfwExample
-  glfwExample.cpp 
+  glfwExample.cpp
+  Texture.cpp Texture.h
   GLSL.cpp GLSL.h
 )
 

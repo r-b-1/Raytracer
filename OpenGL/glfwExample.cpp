@@ -14,6 +14,7 @@
 #include "glm/gtc/type_ptr.hpp"
 
 #include "GLSL.h" // Open Graphics Library
+#include "Texture.h"
 #include "model_obj.h"
 #include "orthographic_camera.h"
 #include "perspective_camera.h"
@@ -29,6 +30,20 @@ enum ShaderMode {
 
 const char* shaderNames[NumShaders] = { "Lambertian", "Blinn-Phong", "Normal" };
 
+// Which object is on screen: the scene, the textured quad, or the atlas faces.
+// Keys 4 and 5 switch.
+enum TextureDemo {
+    SCENE,
+    TEXTURED_QUAD, // one quad sampling the whole texture map
+    TEXTURE_ATLAS, // two box faces in one VBO, an atlas quadrant each
+    NumTextureDemos
+};
+
+const char* textureDemoNames[NumTextureDemos] = { "scene", "textured quad", "texture atlas" };
+
+// Texture unit the fragment shader samples the diffuse map from.
+constexpr int kDiffuseTextureUnit = 0;
+
 // Uniform locations are per program. A location of -1 means that program does
 // not use the uniform, and glUniform silently ignores -1.
 struct ShaderUniforms {
@@ -41,10 +56,28 @@ struct ShaderUniforms {
     GLint specularComponentID = -1;
     GLint phongExponentID = -1;
     GLint eyePosWorldID = -1;
+    GLint diffuseTextureID = -1;
+    GLint useTextureID = -1;
 };
 
-// A mesh on the GPU: interleaved position+normal vertices and an index buffer,
-// wrapped in a VAO so drawing it is one glDrawElements call.
+// The interleaved vertex layout every mesh uses, matching the vertex shader's
+// layout(location=...) declarations:
+//   0: position (3 floats), 1: normal (3 floats), 2: texture coords (2 floats)
+constexpr int kPositionOffset = 0;
+constexpr int kNormalOffset = 3;
+constexpr int kTexCoordOffset = 6;
+constexpr int kFloatsPerVertex = 8;
+constexpr GLsizei kVertexStride = kFloatsPerVertex * sizeof(GLfloat);
+
+// How one object is shaded. A null map means the flat color is used.
+struct Material {
+    glm::vec3 diffuse;
+    glm::vec3 specular;
+    const GLTexture* diffuseMap = nullptr;
+};
+
+// A mesh on the GPU: interleaved position+normal+texCoord vertices and an index
+// buffer, wrapped in a VAO so drawing it is one glDrawElements call.
 struct GLMesh {
     GLuint vao = 0;
     GLuint vbo = 0;
@@ -73,10 +106,14 @@ GLMesh uploadMesh(const std::vector<float>& vertices,
                  indices.data(), GL_STATIC_DRAW);
 
     glEnableVertexAttribArray(0);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(GLfloat), nullptr);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, kVertexStride,
+                          reinterpret_cast<void*>(kPositionOffset * sizeof(GLfloat)));
     glEnableVertexAttribArray(1);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(GLfloat),
-                          reinterpret_cast<void*>(3 * sizeof(GLfloat)));
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, kVertexStride,
+                          reinterpret_cast<void*>(kNormalOffset * sizeof(GLfloat)));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, kVertexStride,
+                          reinterpret_cast<void*>(kTexCoordOffset * sizeof(GLfloat)));
 
     glBindVertexArray(0);
     mesh.indexCount = static_cast<GLsizei>(indices.size());
@@ -86,19 +123,20 @@ GLMesh uploadMesh(const std::vector<float>& vertices,
 // Same as above for meshes that do not share vertices: the index list is just
 // 0, 1, 2, ...
 GLMesh uploadMesh(const std::vector<float>& vertices) {
-    std::vector<unsigned int> indices(vertices.size() / 6);
+    std::vector<unsigned int> indices(vertices.size() / kFloatsPerVertex);
     for (std::size_t i = 0; i < indices.size(); ++i)
         indices[i] = static_cast<unsigned int>(i);
     return uploadMesh(vertices, indices);
 }
 
 // Sphere triangles are emitted as a list (position = normal on the unit
-// sphere); the radius comes from the model matrix at draw time.
+// sphere); the radius comes from the model matrix at draw time. The spheres are
+// drawn with a flat color, so their texture coordinates are (0, 0).
 void addSphereTriangle(const glm::vec3& a, const glm::vec3& b, const glm::vec3& c,
                        std::vector<float>& vertices) {
     const glm::vec3 corners[3] = { a, b, c };
     for (const glm::vec3& v : corners)
-        vertices.insert(vertices.end(), { v.x, v.y, v.z, v.x, v.y, v.z });
+        vertices.insert(vertices.end(), { v.x, v.y, v.z, v.x, v.y, v.z, 0.0f, 0.0f });
 }
 
 // Week 11 lecture: split a triangle into four and push the edge midpoints out
@@ -145,15 +183,54 @@ void buildSphere(int depth, std::vector<float>& vertices) {
     }
 }
 
+
+void addQuad(const glm::vec3 corners[4], const glm::vec3& normal,
+             float u0, float v0, float u1, float v1, std::vector<float>& vertices) {
+    const float u[4] = { u0, u1, u1, u0 };
+    const float v[4] = { v0, v0, v1, v1 };
+    const int triangleCorners[6] = { 0, 1, 2, 0, 2, 3 };
+    for (const int corner : triangleCorners) {
+        const glm::vec3& p = corners[corner];
+        vertices.insert(vertices.end(),
+                        { p.x, p.y, p.z, normal.x, normal.y, normal.z, u[corner], v[corner] });
+    }
+}
+
 // Two triangles covering [-1, 1] in x and z at y = 0, normal +y. The floor
 // scales this up through its model matrix.
 void buildPlane(std::vector<float>& vertices) {
-    const float corners[6][3] = {
-        { -1, 0,  1 }, { 1, 0,  1 }, { 1, 0, -1 },
-        { -1, 0,  1 }, { 1, 0, -1 }, { -1, 0, -1 },
+    const glm::vec3 corners[4] = {
+        { -1, 0,  1 }, { 1, 0,  1 }, { 1, 0, -1 }, { -1, 0, -1 },
     };
-    for (const auto& c : corners)
-        vertices.insert(vertices.end(), { c[0], c[1], c[2], 0.0f, 1.0f, 0.0f });
+    addQuad(corners, glm::vec3(0.0f, 1.0f, 0.0f), 0.0f, 0.0f, 1.0f, 1.0f, vertices);
+}
+
+// A square in the xy plane facing +z with the whole texture mapped onto it.
+void buildTexturedQuad(float halfSize, std::vector<float>& vertices) {
+    const glm::vec3 corners[4] = {
+        { -halfSize, -halfSize, 0.0f }, { halfSize, -halfSize, 0.0f },
+        { halfSize, halfSize, 0.0f },   { -halfSize, halfSize, 0.0f },
+    };
+    addQuad(corners, glm::vec3(0.0f, 0.0f, 1.0f), 0.0f, 0.0f, 1.0f, 1.0f, vertices);
+}
+
+
+// Each face samples a different atlas quadrant, and the edge they share keeps the same u so the atlas runs continuously around the corner.
+void buildAtlasFaces(float halfSize, std::vector<float>& vertices) {
+    const float s = halfSize;
+
+    // Front face (normal +z): top left quadrant, u [0, 0.5], v [0.5, 1].
+    const glm::vec3 front[4] = {
+        { -s, -s, s }, { s, -s, s }, { s, s, s }, { -s, s, s },
+    };
+    addQuad(front, glm::vec3(0.0f, 0.0f, 1.0f), 0.0f, 0.5f, 0.5f, 1.0f, vertices);
+
+    // Right face (normal +x): top right quadrant. Its first corner is the shared
+    // edge, so its u range starts where the front face's ends.
+    const glm::vec3 right[4] = {
+        { s, -s, s }, { s, -s, -s }, { s, s, -s }, { s, s, s },
+    };
+    addQuad(right, glm::vec3(1.0f, 0.0f, 0.0f), 0.5f, 0.5f, 1.0f, 1.0f, vertices);
 }
 
 } // namespace
@@ -166,22 +243,21 @@ int CheckGLErrors(const char *s)
 
 int main(int argc, char* argv[]) // Host = CPU, Device = GPU
 {
-    // Resolve shader files relative to the current directory first, then the
-    // directory containing this executable, so the program can be launched
-    // from anywhere (e.g. "./buildVCPkg/OpenGL/glfwExample").
+    // Resolve files (shaders, textures) relative to the current directory first, then the directory containing this executable, so the program can be launched from anywhere (e.g. "./buildVCPkg/OpenGL/glfwExample").
     namespace fs = std::filesystem;
     fs::path exeDir = (argc > 0) ? fs::absolute(argv[0]).parent_path() : fs::path();
-    auto resolveShaderPath = [&](const char* file) -> std::string {
-        if (fs::exists(file)) return std::string(file);              // cwd
+    auto resolveAssetPath = [&](const std::string& file) -> std::string {
+        if (fs::exists(file)) return file;                           // cwd
         fs::path nearExe = exeDir / file;
         if (fs::exists(nearExe)) return nearExe.string();            // next to the binary
-        return std::string(file); // let GLSLObject produce its usual error
+        return file; // let the caller report the missing file
     };
 
     // Optional command line argument to start in a given shading mode, so the
     // same executable can be launched straight into one shader for screenshots:
     //   ./glfwExample blinn   |   ./glfwExample normal   |   ./glfwExample lambert
     int activeShader = LAMBERTIAN;
+    int textureDemo = SCENE;
     for (int i = 1; i < argc; i++) {
         const std::string arg = argv[i];
         if (arg == "blinn" || arg == "--blinn" || arg == "blinn-phong") {
@@ -210,11 +286,11 @@ int main(int argc, char* argv[]) // Host = CPU, Device = GPU
     int winWidth = 1000;
     float aspectRatio = 1.0; // 16.0 / 9.0; // winWidth / (float)winHeight;
     int winHeight = winWidth / aspectRatio;
-    
+
     GLFWwindow* window = glfwCreateWindow(winWidth, winHeight, "GLFW Example", NULL, NULL); // This says make me a window that works in OpenGL
     if (!window) {
         std::cerr << "GLFW did not create a window!" << std::endl; // If no window shows up, end the program.
-        
+
         glfwTerminate();
         return -1;
     }
@@ -273,15 +349,16 @@ int main(int argc, char* argv[]) // Host = CPU, Device = GPU
     }
     obj.normalize(6.0f, true);
 
-    // Pack position (xyz) followed by normal (xyz) per vertex, the layout the
+    // Pack position, normal, and texture coordinates per vertex, the layout the
     // shaders expect.
     std::vector< float > bunnyVertices;
-    bunnyVertices.reserve(obj.getNumberOfVertices() * 6);
+    bunnyVertices.reserve(obj.getNumberOfVertices() * kFloatsPerVertex);
     for (int i = 0; i < obj.getNumberOfVertices(); i++) {
         const ModelOBJ::Vertex& v = obj.getVertex(i);
         bunnyVertices.insert(bunnyVertices.end(),
                              { v.position[0], v.position[1], v.position[2],
-                               v.normal[0], v.normal[1], v.normal[2] });
+                               v.normal[0], v.normal[1], v.normal[2],
+                               v.texCoord[0], v.texCoord[1] });
     }
     std::vector< unsigned int > bunnyIndices(
         obj.getIndexBuffer(), obj.getIndexBuffer() + obj.getNumberOfIndices());
@@ -299,9 +376,30 @@ int main(int argc, char* argv[]) // Host = CPU, Device = GPU
     buildPlane(floorVertices);
     GLMesh floorMesh = uploadMesh(floorVertices);
 
-    // Three programs share the same vertex shader. The vertex stage hands the
-    // world-space normal, light direction, and position to the fragment stage,
-    // so only the fragment programs differ between shading models.
+    std::vector< float > quadVertices;
+    buildTexturedQuad(3.2f, quadVertices);
+    GLMesh quadMesh = uploadMesh(quadVertices);
+
+    std::vector< float > atlasVertices;
+    buildAtlasFaces(2.0f, atlasVertices);
+    GLMesh atlasMesh = uploadMesh(atlasVertices);
+
+    // Load the maps once, before the render loop: reading a PNG and copying it to
+    // the device is too slow to do per frame.
+    GLTexture textureMap;
+    GLTexture textureAtlas;
+    if (!loadTextureFromPNG(resolveAssetPath("assets/textureMap.png"), textureMap) ||
+        !loadTextureFromPNG(resolveAssetPath("assets/textureAtlas.png"), textureAtlas)) {
+        std::cerr << "Could not load the texture maps (run from the project root)." << std::endl;
+        glfwTerminate();
+        return -1;
+    }
+
+    // Bound to the units a draw does not texture.
+    const GLTexture whiteTexture = createWhiteTexture();
+
+    // Three programs share the same vertex shader; only the fragment programs
+    // differ between shading models.
     const char* prepVertexShader = "vertexShader_PrepForPerFragment.glsl";
     const char* fragmentShaders[NumShaders] = {
         "fragmentShader_Lambertian.glsl",
@@ -313,8 +411,8 @@ int main(int argc, char* argv[]) // Host = CPU, Device = GPU
     ShaderUniforms uniforms[NumShaders];
 
     for (int i = 0; i < NumShaders; i++) {
-        shaders[i].addShader( resolveShaderPath(prepVertexShader).c_str(), sivelab::GLSLObject::VERTEX_SHADER );
-        shaders[i].addShader( resolveShaderPath(fragmentShaders[i]).c_str(), sivelab::GLSLObject::FRAGMENT_SHADER );
+        shaders[i].addShader( resolveAssetPath(prepVertexShader).c_str(), sivelab::GLSLObject::VERTEX_SHADER );
+        shaders[i].addShader( resolveAssetPath(fragmentShaders[i]).c_str(), sivelab::GLSLObject::FRAGMENT_SHADER );
         shaders[i].createProgram();
 
         uniforms[i].projMatrixID = shaders[i].createUniform("projMatrix");
@@ -326,6 +424,17 @@ int main(int argc, char* argv[]) // Host = CPU, Device = GPU
         uniforms[i].specularComponentID = shaders[i].createUniform("specularComponent");
         uniforms[i].phongExponentID = shaders[i].createUniform("phongExponent");
         uniforms[i].eyePosWorldID = shaders[i].createUniform("eyePosWorld");
+        uniforms[i].diffuseTextureID = shaders[i].createUniform("diffuseTexture");
+        uniforms[i].useTextureID = shaders[i].createUniform("useTexture");
+    }
+
+    // Sampler uniforms are program state: point each one at its texture unit once
+    // here instead of every frame. -1 (no such uniform) is ignored by glUniform.
+    for (int i = 0; i < NumShaders; i++) {
+        shaders[i].activate();
+        glUniform1i(uniforms[i].diffuseTextureID, kDiffuseTextureUnit);
+        glUniform1i(uniforms[i].useTextureID, 0);
+        shaders[i].deactivate();
     }
 
     // Adds a point light in front of the scene, above the camera.
@@ -377,6 +486,8 @@ int main(int argc, char* argv[]) // Host = CPU, Device = GPU
     const glm::vec3 noSpecular(0.0f);
 
     std::cout << "Shading keys: 1 = Lambertian, 2 = Blinn-Phong, 3 = Normal\n";
+    std::cout << "Texture demos: 4 = textured quad, 5 = texture atlas"
+                 " (press the same key again to go back to the scene)\n";
 
     // Model transform state, changed every frame (spin) and by the keyboard.
     glm::vec3 modelTranslation(0.0f, 0.0f, 0.0f);
@@ -384,6 +495,8 @@ int main(int argc, char* argv[]) // Host = CPU, Device = GPU
     float modelAngle = 0.0f;
     bool spinning = false;
     bool spinKeyWasDown = false;
+    bool quadKeyWasDown = false;
+    bool atlasKeyWasDown = false;
     const float spinRatePerSecond = glm::radians(45.0f);
 
     glm::vec3 m_pos(0,0,10);
@@ -398,7 +511,8 @@ int main(int argc, char* argv[]) // Host = CPU, Device = GPU
 
     double timeDiff = 0.0, startFrameTime = 0.0, endFrameTime = 0.0;
     int shownShader = -1;
-    
+    int shownDemo = -1;
+
     /* Loop until the user closes the window */
     while (!glfwWindowShouldClose(window))
     {
@@ -430,22 +544,16 @@ int main(int argc, char* argv[]) // Host = CPU, Device = GPU
         M_model = glm::rotate(M_model, modelAngle, glm::vec3(0.0f, 1.0f, 0.0f));
         M_model = glm::scale(M_model, glm::vec3(modelScale));
 
-        // Below is a note for me to remember about Normals.
 
-        // Normals are directions. The inverse-transpose of the model matrix
-        // keeps them perpendicular to the surface after non-uniform scale.
-        // lightDir in the vertex shader is in world space, so this matrix
-        // must take normals to world space too (model, not model-view).
-        glm::mat4 M_normal = glm::transpose(glm::inverse(M_model));
-
-        // Select the active shading program and upload this frame's uniforms.
         sivelab::GLSLObject& shader = shaders[activeShader];
         const ShaderUniforms& u = uniforms[activeShader];
 
-        if (shownShader != activeShader) {
-            const std::string title = std::string("GLFW Example - ") + shaderNames[activeShader];
+        if (shownShader != activeShader || shownDemo != textureDemo) {
+            const std::string title = std::string("GLFW Example - ") + shaderNames[activeShader]
+                                      + " - " + textureDemoNames[textureDemo];
             glfwSetWindowTitle(window, title.c_str());
             shownShader = activeShader;
+            shownDemo = textureDemo;
         }
 
         shader.activate();
@@ -453,47 +561,58 @@ int main(int argc, char* argv[]) // Host = CPU, Device = GPU
         // copy from the host to the device the projection, view, and model matrices
         glUniformMatrix4fv(u.projMatrixID, 1, GL_FALSE, glm::value_ptr( M_proj ));
         glUniformMatrix4fv(u.viewMatrixID, 1, GL_FALSE, glm::value_ptr( M_view ));
-        glUniformMatrix4fv(u.modelMatrixID, 1, GL_FALSE, glm::value_ptr( M_model ));
-        glUniformMatrix4fv(u.normalMatrixID, 1, GL_FALSE, glm::value_ptr( M_normal ));
 
         const glm::vec4 eyePosWorld(m_pos, 1.0f);
         glUniform4fv(u.lightPosWorldID, 1, glm::value_ptr(lightPosWorld));
         glUniform4fv(u.eyePosWorldID, 1, glm::value_ptr(eyePosWorld));
-        glUniform3fv(u.diffuseComponentID, 1, glm::value_ptr(diffuseComponent));
-        glUniform3fv(u.specularComponentID, 1, glm::value_ptr(specularComponent));
         glUniform1f(u.phongExponentID, phongExponent);
 
-        glBindVertexArray(bunny.vao);
-        glDrawElements(GL_TRIANGLES, bunny.indexCount, GL_UNSIGNED_INT, nullptr);
+        // Every per-object uniform goes through here: the matrices, the flat
+        // colors, the texture bindings, and the flags that say whether to sample.
+        const auto drawMesh = [&](const GLMesh& mesh, const glm::mat4& M, const Material& material) {
+            const glm::mat4 N = glm::transpose(glm::inverse(M));
+            glUniformMatrix4fv(u.modelMatrixID, 1, GL_FALSE, glm::value_ptr(M));
+            glUniformMatrix4fv(u.normalMatrixID, 1, GL_FALSE, glm::value_ptr(N));
+            glUniform3fv(u.diffuseComponentID, 1, glm::value_ptr(material.diffuse));
+            glUniform3fv(u.specularComponentID, 1, glm::value_ptr(material.specular));
 
-        // Each sphere reuses the same triangle mesh, moved and scaled.
-        glBindVertexArray(sphereMesh.vao);
-        for (const SphereInstance& sphere : spheres) {
-            const glm::mat4 M_sphere =
-                glm::translate(glm::mat4(1.0f), sphere.center)
-                * glm::scale(glm::mat4(1.0f), glm::vec3(sphere.radius));
-            const glm::mat4 N_sphere = glm::transpose(glm::inverse(M_sphere));
+            glActiveTexture(GL_TEXTURE0 + kDiffuseTextureUnit);
+            glBindTexture(GL_TEXTURE_2D,
+                          material.diffuseMap ? material.diffuseMap->id : whiteTexture.id);
+            glUniform1i(u.useTextureID, material.diffuseMap ? 1 : 0);
 
-            glUniformMatrix4fv(u.modelMatrixID, 1, GL_FALSE, glm::value_ptr(M_sphere));
-            glUniformMatrix4fv(u.normalMatrixID, 1, GL_FALSE, glm::value_ptr(N_sphere));
-            glUniform3fv(u.diffuseComponentID, 1, glm::value_ptr(sphere.color));
+            glBindVertexArray(mesh.vao);
+            glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_INT, nullptr);
+        };
 
-            glDrawElements(GL_TRIANGLES, sphereMesh.indexCount, GL_UNSIGNED_INT, nullptr);
+        if (textureDemo == SCENE) {
+            drawMesh(bunny, M_model, { diffuseComponent, specularComponent });
+
+            // Each sphere reuses the same triangle mesh, moved and scaled.
+            for (const SphereInstance& sphere : spheres) {
+                const glm::mat4 M_sphere =
+                    glm::translate(glm::mat4(1.0f), sphere.center)
+                    * glm::scale(glm::mat4(1.0f), glm::vec3(sphere.radius));
+                drawMesh(sphereMesh, M_sphere, { sphere.color, specularComponent });
+            }
+
+            // Floor: the same two triangles, scaled out and moved down to y = -3.
+            const glm::mat4 M_floor =
+                glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -3.0f, 0.0f))
+                * glm::scale(glm::mat4(1.0f), glm::vec3(100.0f, 1.0f, 100.0f));
+            drawMesh(floorMesh, M_floor, { floorColor, noSpecular });
         }
-
-        // Floor: the same two triangles, scaled out and moved down to y = -3.
-        // Drawn last because it zeroes the specular term; the next frame
-        // re-uploads the normal specular value before drawing the objects.
-        const glm::mat4 M_floor =
-            glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -3.0f, 0.0f))
-            * glm::scale(glm::mat4(1.0f), glm::vec3(100.0f, 1.0f, 100.0f));
-        const glm::mat4 N_floor = glm::transpose(glm::inverse(M_floor));
-        glUniformMatrix4fv(u.modelMatrixID, 1, GL_FALSE, glm::value_ptr(M_floor));
-        glUniformMatrix4fv(u.normalMatrixID, 1, GL_FALSE, glm::value_ptr(N_floor));
-        glUniform3fv(u.diffuseComponentID, 1, glm::value_ptr(floorColor));
-        glUniform3fv(u.specularComponentID, 1, glm::value_ptr(noSpecular));
-        glBindVertexArray(floorMesh.vao);
-        glDrawElements(GL_TRIANGLES, floorMesh.indexCount, GL_UNSIGNED_INT, nullptr);
+        else if (textureDemo == TEXTURED_QUAD) {
+            // The whole map on one quad; the flat colors are unused here.
+            drawMesh(quadMesh, M_model, { diffuseComponent, specularComponent, &textureMap });
+        }
+        else if (textureDemo == TEXTURE_ATLAS) {
+            // Turned 45 degrees so the camera sees into the corner the faces share
+            // and both faces sit at the same angle to the light.
+            const glm::mat4 M_atlas =
+                M_model * glm::rotate(glm::mat4(1.0f), glm::radians(-45.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+            drawMesh(atlasMesh, M_atlas, { diffuseComponent, specularComponent, &textureAtlas });
+        }
 
         glBindVertexArray(0);
 
@@ -503,6 +622,15 @@ int main(int argc, char* argv[]) // Host = CPU, Device = GPU
         // float moveRatePerFrame = 0.05;
         float moveSpeedPerSecond = 5.0f; // Changed it to be per second instead of per frame because on my PC I was moving too fast.
         float moveStep = moveSpeedPerSecond * static_cast<float>(timeDiff);
+
+        // Toggles act once per press, not once per frame; `wasDown` holds the
+        // previous frame's state.
+        const auto toggled = [&window](int key, bool& wasDown) {
+            const bool down = glfwGetKey(window, key) == GLFW_PRESS;
+            const bool pressed = down && !wasDown;
+            wasDown = down;
+            return pressed;
+        };
 
         if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) {
         m_pos = m_pos + -m_W * moveStep;
@@ -563,6 +691,18 @@ int main(int argc, char* argv[]) // Host = CPU, Device = GPU
             activeShader = NORMAL_SHADER;
         }
 
+        //   4 / 5 — textured quad / atlas faces; the same key goes back to the
+        //   scene. Data only shows under Blinn-Phong, so entering one selects it.
+        const auto toggleDemo = [&](int key, bool& wasDown, int demo) {
+            if (!toggled(key, wasDown))
+                return;
+            textureDemo = (textureDemo == demo) ? SCENE : demo;
+            if (textureDemo != SCENE)
+                activeShader = BLINN_PHONG;
+        };
+        toggleDemo(GLFW_KEY_4, quadKeyWasDown, TEXTURED_QUAD);
+        toggleDemo(GLFW_KEY_5, atlasKeyWasDown, TEXTURE_ATLAS);
+
         //   P / O — perspective / orthographic projection
         if (glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS) {
             activeCamera = &perspCam;
@@ -597,11 +737,9 @@ int main(int argc, char* argv[]) // Host = CPU, Device = GPU
             modelScale += scaleStep;
         }
 
-        bool spinKeyDown = glfwGetKey(window, GLFW_KEY_R) == GLFW_PRESS;
-        if (spinKeyDown && !spinKeyWasDown) {
+        if (toggled(GLFW_KEY_R, spinKeyWasDown)) {
             spinning = !spinning;
         }
-        spinKeyWasDown = spinKeyDown;
 
         shader.deactivate();
 
@@ -615,7 +753,7 @@ int main(int argc, char* argv[]) // Host = CPU, Device = GPU
             glfwSetWindowShouldClose(window, 1);
         }
     }
-  
+
     glfwTerminate();
     return 0;
 }
