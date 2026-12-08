@@ -26,7 +26,7 @@ add_library (cs4212-util
   blinn_phong_shader.cc
   rubiks_cube.h
   rubiks_cube.cc
-  mirror_shader.cc 
+  mirror_shader.cc
   mirror_shader.h
 
   ISceneLoader.h
@@ -36,6 +36,9 @@ add_library (cs4212-util
 
   aabb.h
   bvh.h
+
+  dielectric_shader.h
+  dielectric_shader.cc
 
 )
 target_compile_definitions(cs4212-util PUBLIC HAS_GLM)

@@ -51,7 +51,7 @@ class Vec3 {
     float length() const {
         return std::sqrt(length_squared()); //This is doing something that we did in class. Like normalizing or something its ||v||.
     }
-    
+
     float length_squared() const {
         return e[0]*e[0] + e[1]*e[1] + e[2]*e[2]; // This is where we are "Squaring" the length of the vector by just multiplying the vector by itself.
     }
@@ -116,6 +116,18 @@ inline Vec3 unit_vector(const Vec3& v) {
 // Reflect v about a unit normal n.
 inline Vec3 reflect(const Vec3& v, const Vec3& n) {
     return v - 2*dot(v, n)*n;
+}
+
+// Refract unit vector v through a surface with unit normal n (n facing v).
+// eta is the incident index over the transmitted index (n1/n2). Returns the
+// zero vector under total internal reflection, where no transmitted ray exists.
+inline Vec3 refract(const Vec3& v, const Vec3& n, float eta) {
+    const float cos_i = -dot(v, n);                    // > 0 for a front-facing hit
+    const float sin2_t = eta * eta * (1.0f - cos_i * cos_i);
+    if (sin2_t >= 1.0f)
+        return Vec3(0, 0, 0);                          // Total internal reflection.
+    const float cos_t = std::sqrt(1.0f - sin2_t);
+    return eta * v + (eta * cos_i - cos_t) * n;
 }
 
 inline Vec3 random_unit_vector() {

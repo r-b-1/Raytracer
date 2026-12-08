@@ -12,6 +12,7 @@
 #include "triangle.h"
 #include "mirror_shader.h"
 #include "rubiks_cube.h"
+#include "dielectric_shader.h"
 
 #include "aabb.h"
 #include "bvh.h"
@@ -268,6 +269,10 @@ int main(int argc, char* argv[]) {
     snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(-0.2, 1.33, -0.8), 0.1, coal));
     snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0, 1.2, -0.83), 0.1, carrot));
 
+    auto glass = std::make_shared<DielectricShader>(1.5f);
+    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0.0, 0.9, -0.5), 0.9, glass));
+
+
     snowman_scene.objects.push_back(
         std::make_shared<Sphere>(Point3(0, 100.5, -200), 100, sun));
 
@@ -286,7 +291,7 @@ int main(int argc, char* argv[]) {
     // Top, front, and right faces.
     rubiks_cam.lookfrom = Point3(3, 5, 3);
     rubiks_cam.lookat = Point3(0, 1.5, 0);
-    rubiks_cam.max_depth = 5;
+    rubiks_cam.max_depth = 10;
     rubiks_cam.image_width = image_width;
     rubiks_cam.aspect_ratio = aspect_ratio;
     if (rpp_set)

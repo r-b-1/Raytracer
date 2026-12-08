@@ -19,6 +19,7 @@ public:
 
     virtual Color rayColor(const HitStruct& h, const Scene& scene, int depth) const = 0;
 
+    virtual bool isTransmissive() const { return false; }
 
     const std::vector<std::shared_ptr<Light>>& lights() const { return lights_; }
 
