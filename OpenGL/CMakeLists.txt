@@ -50,5 +50,3 @@ foreach(shader ${GLSL_SHADERS})
             $<TARGET_FILE_DIR:glfwExample>
     )
 endforeach()
-
-
