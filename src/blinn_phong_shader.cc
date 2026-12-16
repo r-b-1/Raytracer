@@ -29,7 +29,7 @@ Color BlinnPhongShader::rayColor(const HitStruct& h, const Scene& scene, int) co
         float nDoth = std::max(0.0f, dot(h.normal(), halfVector));
         float highlight = std::pow(nDoth, shininess_) * specular_strength_;
 
-        out += light->intensity() * (baseColor_ * nDotl + specular_ * highlight);
+        out += light->intensity() * light->attenuation(h.p()) * (baseColor_ * nDotl + Color(highlight, highlight, highlight));
     }
 
     return out;

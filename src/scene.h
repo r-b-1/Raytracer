@@ -4,6 +4,7 @@
 #include <limits>
 #include <memory>
 #include <vector>
+#include <functional>
 
 #include "point_light.h"
 #include "shape.h"
@@ -17,6 +18,8 @@ public:
     std::vector<std::shared_ptr<Light>> lights;
 
     PointLight light;
+
+    std::function<Color(const Vec3&)> sky;
 
     bool intersect(const Ray& r, float tmin, float& tmax, HitStruct& hit) const {
         bool found = false;
@@ -52,10 +55,15 @@ inline Color trace(const Scene& scene, const Ray& r, int depth) {
         return 0.5f * (rec.normal() + Color(1, 1, 1)); // Fallback for an unshaded hit.
     }
 
+    if (scene.sky)
+        return scene.sky(r.direction());
     return sky_color(r.direction());
 }
 
-// True when something blocks the line from p to light_pos.
+    // True when something blocks the line from p to light_pos. Transmissive
+    // materials (glass, ice) are skipped: they let light through, and treating
+    // them as opaque leaves the ground under an ice body unlit, so the ice ends up
+    // refracting and scattering that darkness instead of the snow it sits on.
 inline bool occluded(const Scene& scene, const Point3& p, const Vec3& normal,
                      const Point3& light_pos) {
     const Vec3 to_light = light_pos - p;
@@ -69,9 +77,21 @@ inline bool occluded(const Scene& scene, const Point3& p, const Vec3& normal,
     // direction must be normalized before tmax can be a distance. Left
     // unnormalized, tmax would be squared by |direction| and the ray would
     // reach far past the light.
-    float tmax = to_light.length(); 
+    const Vec3 direction = unit_vector(to_light);
+    float tmax = to_light.length();
+
     HitStruct rec;
-    return scene.intersect(Ray(origin, unit_vector(to_light)), k_min_hit_t, tmax, rec);
+    while (scene.intersect(Ray(origin, direction), k_min_hit_t, tmax, rec)) {
+        const auto& shader = rec.shader();
+        if (!shader || (shader->castsShadow() && !shader->isTransmissive()))
+            return true;
+
+        // Keep looking past the transparent surface; its t is in units of the
+        // normalized direction, so this is a distance.
+        tmax = rec.t() - k_shadow_eps;
+    }
+
+    return false;
 }
 
 #endif

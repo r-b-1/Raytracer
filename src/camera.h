@@ -27,6 +27,8 @@ public:
     float focal_length = 1.0;
     float image_plane_height = 2.0;
 
+    BloomSettings bloom;
+
     // Rows between progress updates. Too small and the terminal is flooded;
     // too large and the bar stalls between frames.
     int progress_interval = 10;
@@ -65,6 +67,7 @@ public:
         }
         std::clog << '\n';
 
+        framebuffer.applyBloom(bloom);
         framebuffer.exportAsPNG(filename);
     }
 
