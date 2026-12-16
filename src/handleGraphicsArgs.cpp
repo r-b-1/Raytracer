@@ -53,6 +53,7 @@ GraphicsArgs::GraphicsArgs()
   reg("split", "split method for bvh construction (default is objectMedian)", ArgumentParsing::STRING, 's');
   reg("winwidth", "width of window (if using preview)", ArgumentParsing::INT, 'x');
   reg("winheight", "height of window (if using preview)", ArgumentParsing::INT, 'y');
+  reg("scene", "render one scene: comparison, snowman, rubiks, snowman_pond", ArgumentParsing::STRING, 'c');
 }
 
 void GraphicsArgs::process(int argc, char *argv[])
