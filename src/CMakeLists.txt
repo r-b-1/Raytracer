@@ -24,6 +24,10 @@ add_library (cs4212-util
   lambertian_shader.cc
   blinn_phong_shader.h
   blinn_phong_shader.cc
+  snow_shader.h
+  snow_shader.cc
+  ice_shader.h
+  ice_shader.cc
   rubiks_cube.h
   rubiks_cube.cc
   mirror_shader.cc 
