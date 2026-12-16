@@ -20,7 +20,7 @@ Color LambertianShader::rayColor(const HitStruct& h, const Scene& scene, int) co
         if (occluded(scene, h.p(), h.normal(), light->position()))
             continue;
 
-        out += light->intensity() * light->attenuation(h.p()) * nDotl * nDotl;
+        out += baseColor_ * light->intensity() * light->attenuation(h.p()) * nDotl * nDotl;
     }
 
     return out;

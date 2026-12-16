@@ -5,6 +5,8 @@
 #include "handleGraphicsArgs.h"
 #include "lambertian_shader.h"
 #include "blinn_phong_shader.h"
+#include "ice_shader.h"
+#include "snow_shader.h"
 #include "perspective_camera.h"
 #include "orthographic_camera.h"
 #include "scene.h"
@@ -239,14 +241,25 @@ int main(int argc, char* argv[]) {
     Scene snowman_scene;
     snowman_scene.light.set_position(Point3(0, 10, 5));
 
-    auto snow = std::make_shared<BlinnPhongShader>(
-        Color(0.95, 0.95, 0.95), Color(1, 1, 1), 64.0f, 0.5f, snowman_scene.light);
     auto coal = std::make_shared<LambertianShader>(
         Color(0.03, 0.03, 0.03), snowman_scene.light);
     auto carrot = std::make_shared<BlinnPhongShader>(
         Color(1.0, 0.35, 0.05), Color(1, 1, 1), 32.0f, 0.4f, snowman_scene.light);
-    auto ground = std::make_shared<LambertianShader>(
-        Color(0.25, 0.45, 0.15), snowman_scene.light);
+    const std::vector<std::shared_ptr<Light>> snowman_lights{
+        std::make_shared<PointLight>(snowman_scene.light),
+    };
+    const auto makeSnowShader = [&snowman_lights](float sphereRadius) {
+        return std::make_shared<SnowShader>(
+            Color(0.95f, 0.95f, 0.95f), Color(1, 1, 1),
+            48.0f, 0.3f, 0.25f, Color(1.0f, 0.95f, 0.85f),
+            0.65f, 4.0f, sphereRadius, snowman_lights);
+    };
+    auto bottom_snow = makeSnowShader(0.5f);
+    auto middle_snow = makeSnowShader(0.4f);
+    auto head_snow = makeSnowShader(0.27f);
+    auto ground = std::make_shared<IceShader>(
+        Color(0.8, 0.8, 0.8), Color(0.9, 0.95, 1.0),
+        0.1f, 5.0f, 5.0f, snowman_lights);
     auto sun = std::make_shared<BlinnPhongShader>(
         Color(1.0, 0.9, 0.15), Color(1, 1, 1), 1.0f, 2.0f, snowman_scene.light);
 
@@ -254,9 +267,12 @@ int main(int argc, char* argv[]) {
         std::make_shared<Sphere>(Point3(0, -100.5, -1), 100, ground));
 
     // Body
-    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0, 0, -1), 0.5, snow));
-    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0, 0.75, -1), 0.4, snow));
-    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0, 1.25, -1), 0.27, snow));
+    snowman_scene.objects.push_back(
+        std::make_shared<Sphere>(Point3(0, 0, -1), 0.5, bottom_snow));
+    snowman_scene.objects.push_back(
+        std::make_shared<Sphere>(Point3(0, 0.75, -1), 0.4, middle_snow));
+    snowman_scene.objects.push_back(
+        std::make_shared<Sphere>(Point3(0, 1.25, -1), 0.27, head_snow));
 
     // Buttons
     snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0, 0.9, -0.73), 0.1, coal));
