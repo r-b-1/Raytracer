@@ -27,6 +27,7 @@ public:
     float focal_length = 1.0;
     float image_plane_height = 2.0;
 
+    // Off by default. Enable it on night scenes with HDR emissive materials.
     BloomSettings bloom;
 
     // Rows between progress updates. Too small and the terminal is flooded;

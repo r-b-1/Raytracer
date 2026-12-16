@@ -24,13 +24,9 @@ add_library (cs4212-util
   lambertian_shader.cc
   blinn_phong_shader.h
   blinn_phong_shader.cc
-  snow_shader.h
-  snow_shader.cc
-  ice_shader.h
-  ice_shader.cc
   rubiks_cube.h
   rubiks_cube.cc
-  mirror_shader.cc 
+  mirror_shader.cc
   mirror_shader.h
 
   ISceneLoader.h
@@ -40,6 +36,19 @@ add_library (cs4212-util
 
   aabb.h
   bvh.h
+
+  dielectric_shader.h
+  dielectric_shader.cc
+
+  emissive_shader.h
+  snow_shader.h
+  snow_shader.cc
+  ice_shader.h
+  ice_shader.cc
+  sky_plate.h
+  sky_plate.cc
+  snowman_pond_scene.h
+  snowman_pond_scene.cc
 
 )
 target_compile_definitions(cs4212-util PUBLIC HAS_GLM)

@@ -5,8 +5,6 @@
 #include "handleGraphicsArgs.h"
 #include "lambertian_shader.h"
 #include "blinn_phong_shader.h"
-#include "ice_shader.h"
-#include "snow_shader.h"
 #include "perspective_camera.h"
 #include "orthographic_camera.h"
 #include "scene.h"
@@ -14,6 +12,7 @@
 #include "triangle.h"
 #include "mirror_shader.h"
 #include "rubiks_cube.h"
+#include "dielectric_shader.h"
 
 #include "aabb.h"
 #include "bvh.h"
@@ -21,6 +20,7 @@
 
 #include "SceneParser_JSON.h"
 #include "SceneLoader.h"
+#include "snowman_pond_scene.h"
 
 void render_test_scene(int image_width, float aspect_ratio, int samples) {
     Scene scene;
@@ -174,6 +174,106 @@ void render_comparison_scene(int image_width, float aspect_ratio, int samples) {
     cam.render(scene, "raytrace.png");
 }
 
+void render_snowman_scene(int image_width, float aspect_ratio,
+                          bool rpp_set, int rpp) {
+    Scene snowman_scene;
+    snowman_scene.light.set_position(Point3(0, 10, 5));
+
+    auto snow = std::make_shared<BlinnPhongShader>(
+        Color(0.95, 0.95, 0.95), Color(1, 1, 1), 64.0f, 0.5f, snowman_scene.light);
+    auto coal = std::make_shared<LambertianShader>(
+        Color(0.03, 0.03, 0.03), snowman_scene.light);
+    auto carrot = std::make_shared<BlinnPhongShader>(
+        Color(1.0, 0.35, 0.05), Color(1, 1, 1), 32.0f, 0.4f, snowman_scene.light);
+    auto ground = std::make_shared<LambertianShader>(Color(1, 1, 1));
+    auto sun = std::make_shared<BlinnPhongShader>(
+        Color(1.0, 0.9, 0.15), Color(1, 1, 1), 1.0f, 2.0f, snowman_scene.light);
+
+    snowman_scene.objects.push_back(
+        std::make_shared<Sphere>(Point3(0, -100.5, -1), 100, ground));
+
+    // Body
+    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0, 0, -1), 0.5, snow));
+    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0, 0.75, -1), 0.4, snow));
+    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0, 1.25, -1), 0.27, snow));
+
+    // Buttons
+    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0, 0.9, -0.73), 0.1, coal));
+    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0, 0.75, -0.69), 0.1, coal));
+    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0, 0.6, -0.73), 0.1, coal));
+
+    // Eyes and nose
+    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0.2, 1.33, -0.8), 0.1, coal));
+    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(-0.2, 1.33, -0.8), 0.1, coal));
+    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0, 1.2, -0.83), 0.1, carrot));
+
+    auto ice = std::make_shared<DielectricShader>(1.31f, Color(0.86f, 0.94f, 1.0f), 0.3, 0.65f, snowman_scene.light);
+    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0, 1.25, -1), 5, ice));
+
+
+    snowman_scene.objects.push_back(
+        std::make_shared<Sphere>(Point3(0, 100.5, -200), 100, sun));
+
+    build_bvh(snowman_scene.objects);
+
+    PerspectiveCamera snowman_cam;
+    snowman_cam.lookfrom = Point3(0, 0.8, 1);
+    snowman_cam.lookat = Point3(0, 0.65, -1);
+    snowman_cam.image_width = image_width;
+    snowman_cam.aspect_ratio = aspect_ratio;
+    if (rpp_set)
+        snowman_cam.samples_per_pixel = rpp;
+    snowman_cam.render(snowman_scene, "snowman.png");
+}
+
+void render_rubiks_scene(int image_width, float aspect_ratio,
+                         bool rpp_set, int rpp) {
+    PerspectiveCamera rubiks_cam;
+    // Top, front, and right faces.
+    rubiks_cam.lookfrom = Point3(3, 5, 3);
+    rubiks_cam.lookat = Point3(0, 1.5, 0);
+    rubiks_cam.max_depth = 10;
+    rubiks_cam.image_width = image_width;
+    rubiks_cam.aspect_ratio = aspect_ratio;
+    if (rpp_set)
+        rubiks_cam.samples_per_pixel = rpp;
+
+    Scene rubiks_scene;
+    // Overhead, toward the camera, so the floor and the three near faces read bright.
+    // The far faces point the other way, so they stay dark.
+    rubiks_scene.light.set_position(Point3(2, 10, 2));
+    rubiks_scene.light.set_intensity(Color(1.8f, 1.8f, 1.8f));
+
+    auto black = std::make_shared<LambertianShader>(
+        Color(0.03, 0.03, 0.03), rubiks_scene.light);
+    auto floor = std::make_shared<LambertianShader>(
+        Color(0.55, 0.55, 0.58), rubiks_scene.light);
+    auto back_mirror = std::make_shared<MirrorShader>(Color(0.95, 0.95, 0.98));
+
+    add_rubiks_cube(rubiks_scene, black);
+
+    // Matte floor, just under the cube so the bottom face does not z-fight.
+    const float floor_y = -0.02f;
+    rubiks_scene.objects.push_back(std::make_shared<Triangle>(
+        Point3(-20, floor_y, 20), Point3(20, floor_y, 20), Point3(20, floor_y, -20), floor));
+    rubiks_scene.objects.push_back(std::make_shared<Triangle>(
+        Point3(-20, floor_y, 20), Point3(20, floor_y, -20), Point3(-20, floor_y, -20), floor));
+
+    // Mirror opposite the camera. The camera looks down along x and z together,
+    // so this wall faces back toward it instead of sitting parallel to the yellow face.
+    const Point3 wall(-10, 0, 5.5);
+    const Vec3 wall_u(12, 0, -12);
+    const Vec3 wall_v(0, 8, 0);
+    rubiks_scene.objects.push_back(std::make_shared<Triangle>(
+        wall, wall + wall_u, wall + wall_u + wall_v, back_mirror));
+    rubiks_scene.objects.push_back(std::make_shared<Triangle>(
+        wall, wall + wall_u + wall_v, wall + wall_v, back_mirror));
+
+    build_bvh(rubiks_scene.objects);
+
+    rubiks_cam.render(rubiks_scene, "rubiks.png");
+}
+
 int main(int argc, char* argv[]) {
     sivelab::GraphicsArgs args;
     try {
@@ -230,118 +330,44 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // Ray tracer half of the side-by-side comparison (see README).
-    try {
-        render_comparison_scene(image_width, aspect_ratio, rpp_set ? rpp : 16);
-    } catch (const std::exception& e) {
-        std::cerr << "Skipping comparison scene: " << e.what()
-                  << " (run from the project root)\n";
+    std::string scene_name;
+    const bool scene_set = args.isSet("scene", scene_name);
+    const bool all_scenes = !scene_set || scene_name == "all";
+    if (!all_scenes
+        && scene_name != "comparison"
+        && scene_name != "snowman"
+        && scene_name != "snowman_pond"
+        && scene_name != "rubiks"
+        && scene_name != "test") {
+        std::cerr << "Unknown scene '" << scene_name << "'. Valid choices: "
+                  << "comparison, snowman, snowman_pond, rubiks, test, all\n";
+        return 1;
+    }
+    const auto wants = [all_scenes, &scene_name](const char* name) {
+        return all_scenes || scene_name == name;
+    };
+
+    if (wants("comparison")) {
+        // Ray tracer half of the side-by-side comparison (see README).
+        try {
+            render_comparison_scene(image_width, aspect_ratio, rpp_set ? rpp : 16);
+        } catch (const std::exception& e) {
+            std::cerr << "Skipping comparison scene: " << e.what()
+                      << " (run from the project root)\n";
+        }
     }
 
-    Scene snowman_scene;
-    snowman_scene.light.set_position(Point3(0, 10, 5));
+    if (wants("snowman"))
+        render_snowman_scene(image_width, aspect_ratio, rpp_set, rpp);
 
-    auto coal = std::make_shared<LambertianShader>(
-        Color(0.03, 0.03, 0.03), snowman_scene.light);
-    auto carrot = std::make_shared<BlinnPhongShader>(
-        Color(1.0, 0.35, 0.05), Color(1, 1, 1), 32.0f, 0.4f, snowman_scene.light);
-    const std::vector<std::shared_ptr<Light>> snowman_lights{
-        std::make_shared<PointLight>(snowman_scene.light),
-    };
-    const auto makeSnowShader = [&snowman_lights](float sphereRadius) {
-        return std::make_shared<SnowShader>(
-            Color(0.95f, 0.95f, 0.95f), Color(1, 1, 1),
-            48.0f, 0.3f, 0.25f, Color(1.0f, 0.95f, 0.85f),
-            0.65f, 4.0f, sphereRadius, snowman_lights);
-    };
-    auto bottom_snow = makeSnowShader(0.5f);
-    auto middle_snow = makeSnowShader(0.4f);
-    auto head_snow = makeSnowShader(0.27f);
-    auto ground = std::make_shared<IceShader>(
-        Color(0.8, 0.8, 0.8), Color(0.9, 0.95, 1.0),
-        0.1f, 5.0f, 5.0f, snowman_lights);
-    auto sun = std::make_shared<BlinnPhongShader>(
-        Color(1.0, 0.9, 0.15), Color(1, 1, 1), 1.0f, 2.0f, snowman_scene.light);
+    if (wants("snowman_pond")) {
+        render_snowman_pond_scene(image_width, aspect_ratio,
+                                  rpp_set ? rpp : 16);
+    }
 
-    snowman_scene.objects.push_back(
-        std::make_shared<Sphere>(Point3(0, -100.5, -1), 100, ground));
+    if (wants("rubiks"))
+        render_rubiks_scene(image_width, aspect_ratio, rpp_set, rpp);
 
-    // Body
-    snowman_scene.objects.push_back(
-        std::make_shared<Sphere>(Point3(0, 0, -1), 0.5, bottom_snow));
-    snowman_scene.objects.push_back(
-        std::make_shared<Sphere>(Point3(0, 0.75, -1), 0.4, middle_snow));
-    snowman_scene.objects.push_back(
-        std::make_shared<Sphere>(Point3(0, 1.25, -1), 0.27, head_snow));
-
-    // Buttons
-    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0, 0.9, -0.73), 0.1, coal));
-    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0, 0.75, -0.69), 0.1, coal));
-    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0, 0.6, -0.73), 0.1, coal));
-
-    // Eyes and nose
-    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0.2, 1.33, -0.8), 0.1, coal));
-    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(-0.2, 1.33, -0.8), 0.1, coal));
-    snowman_scene.objects.push_back(std::make_shared<Sphere>(Point3(0, 1.2, -0.83), 0.1, carrot));
-
-    snowman_scene.objects.push_back(
-        std::make_shared<Sphere>(Point3(0, 100.5, -200), 100, sun));
-
-    build_bvh(snowman_scene.objects);
-
-    PerspectiveCamera snowman_cam;
-    snowman_cam.lookfrom = Point3(0, 0.8, 1);
-    snowman_cam.lookat = Point3(0, 0.65, -1);
-    snowman_cam.image_width = image_width;
-    snowman_cam.aspect_ratio = aspect_ratio;
-    if (rpp_set)
-        snowman_cam.samples_per_pixel = rpp;
-    snowman_cam.render(snowman_scene, "snowman.png");
-
-    PerspectiveCamera rubiks_cam;
-    // Top, front, and right faces.
-    rubiks_cam.lookfrom = Point3(3, 5, 3);
-    rubiks_cam.lookat = Point3(0, 1.5, 0);
-    rubiks_cam.max_depth = 5;
-    rubiks_cam.image_width = image_width;
-    rubiks_cam.aspect_ratio = aspect_ratio;
-    if (rpp_set)
-        rubiks_cam.samples_per_pixel = rpp;
-
-    Scene rubiks_scene;
-    // Overhead, toward the camera, so the floor and the three near faces read bright.
-    // The far faces point the other way, so they stay dark.
-    rubiks_scene.light.set_position(Point3(2, 10, 2));
-    rubiks_scene.light.set_intensity(Color(1.8f, 1.8f, 1.8f));
-
-    auto black = std::make_shared<LambertianShader>(
-        Color(0.03, 0.03, 0.03), rubiks_scene.light);
-    auto floor = std::make_shared<LambertianShader>(
-        Color(0.55, 0.55, 0.58), rubiks_scene.light);
-    auto back_mirror = std::make_shared<MirrorShader>(Color(0.95, 0.95, 0.98));
-
-    add_rubiks_cube(rubiks_scene, black);
-
-    // Matte floor, just under the cube so the bottom face does not z-fight.
-    const float floor_y = -0.02f;
-    rubiks_scene.objects.push_back(std::make_shared<Triangle>(
-        Point3(-20, floor_y, 20), Point3(20, floor_y, 20), Point3(20, floor_y, -20), floor));
-    rubiks_scene.objects.push_back(std::make_shared<Triangle>(
-        Point3(-20, floor_y, 20), Point3(20, floor_y, -20), Point3(-20, floor_y, -20), floor));
-
-    // Mirror opposite the camera. The camera looks down along x and z together,
-    // so this wall faces back toward it instead of sitting parallel to the yellow face.
-    const Point3 wall(-10, 0, 5.5);
-    const Vec3 wall_u(12, 0, -12);
-    const Vec3 wall_v(0, 8, 0);
-    rubiks_scene.objects.push_back(std::make_shared<Triangle>(
-        wall, wall + wall_u, wall + wall_u + wall_v, back_mirror));
-    rubiks_scene.objects.push_back(std::make_shared<Triangle>(
-        wall, wall + wall_u + wall_v, wall + wall_v, back_mirror));
-
-    build_bvh(rubiks_scene.objects);
-
-    rubiks_cam.render(rubiks_scene, "rubiks.png");
-
-    render_test_scene(image_width, aspect_ratio, rpp_set ? rpp : 100);
+    if (wants("test"))
+        render_test_scene(image_width, aspect_ratio, rpp_set ? rpp : 100);
 }

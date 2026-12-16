@@ -22,9 +22,9 @@ public:
 
     const std::vector<std::shared_ptr<Light>>& lights() const { return lights_; }
 
-    virtual bool isTransmissive() const { return true; } // Default is that all shaders are opaque. Override in derived classes if needed.
+    virtual bool isTransmissive() const { return false; }
 
-    virtual bool castsShadow() const { return true; } // Default is that all shaders cast shadows. Override in derived classes if needed.
+    virtual bool castsShadow() const { return true; }
 
 protected:
     explicit Shader(const PointLight& light = PointLight())

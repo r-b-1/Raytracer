@@ -40,6 +40,12 @@ constexpr float kCableEndY = 3.98f;
 constexpr float kBulbRadius = 0.074f;
 constexpr float kBulbHang = 0.065f;
 
+// Glass globe that turns the pond into a snow globe. Its lower portion sinks
+// below the snow plane, which hides the bottom and makes the snow itself the
+// globe's base.
+constexpr float kGlobeRadius = 7.0f;
+const Point3 kGlobeCenter(0.0f, 3.5f, 0.0f);
+
 // The original snowman scene sits with its bottom snowball centered at local
 // y = 0 and its base touching the old ground at y = -0.5. Adding this offset
 // puts the same snowman, at the same scale, on the ice.
@@ -233,12 +239,6 @@ void add_original_snowman(
         offset + Point3(-0.2f, 1.33f, -0.8f), 0.1f, coal));
     scene.objects.push_back(std::make_shared<Sphere>(
         offset + Point3(0.0f, 1.2f, -0.83f), 0.1f, carrot));
-
-    // Original clear, slightly cloudy ice shell around the head.
-    auto ice = std::make_shared<DielectricShader>(
-        1.31f, Color(0.86f, 0.94f, 1.0f), 0.3f, 0.65f, lights);
-    scene.objects.push_back(std::make_shared<Sphere>(
-        headCenter, 0.45f, ice));
 }
 
 } // namespace
@@ -395,38 +395,68 @@ void render_snowman_pond_scene(int image_width, float aspect_ratio,
     add_original_snowman(scene, kSnowmanOffset, lights);
 
     // ---------------------------------------------------------------------
-    // Sky plate
+    // Snow-globe glass. Clear on entry from outside; frostier on the inside
+    // face so the inside camera sees a snowy, lit backdrop through the glass.
     // ---------------------------------------------------------------------
-    PerspectiveCamera cam;
-    // A slightly off-axis view keeps the swag and pond from looking flat.
-    cam.lookfrom = Point3(1.8f, 2.45f, 11.2f);
-    cam.lookat = Point3(0.0f, 1.45f, 0.0f);
-    cam.focal_length = 2.2f;
+    auto globeGlass = std::make_shared<DielectricShader>(
+        1.31f, Color(0.90f, 0.96f, 1.0f),
+        0.02f, 0.03f,   // outer face: clear glass so the scene shows through
+        lights,
+        0.24f, 0.58f);  // inner face: cloudy/textured like falling snow
+    scene.objects.push_back(std::make_shared<Sphere>(
+        kGlobeCenter, kGlobeRadius, globeGlass));
+
+    // ---------------------------------------------------------------------
+    // Cameras: one Scene, two shots (outside the globe and inside it)
+    // ---------------------------------------------------------------------
+    PerspectiveCamera outsideCam;
+    outsideCam.lookfrom = Point3(0.0f, 3.45f, 20.0f);
+    outsideCam.lookat = Point3(0.0f, 4.2f, 0.0f);
+    outsideCam.focal_length = 2.2f;
+    outsideCam.max_depth = 8;
+
+    PerspectiveCamera insideCam;
+    insideCam.lookfrom = Point3(0.3f, 2.2f, 6.1f);
+    insideCam.lookat = Point3(0.0f, 1.6f, 0.0f);
+    insideCam.focal_length = 1.2f;
+    insideCam.max_depth = 8;
 
     // The target hero aspect is 16:10. Narrower outputs widen the vertical
-    // field of view so the horizontal framing (and both posts) stays intact.
+    // field of view so the horizontal framing stays intact.
     constexpr float targetAspect = 1.6f;
-    constexpr float targetPlaneHeight = 1.45f;
-    float planeHeight = targetPlaneHeight;
-    if (aspect_ratio < targetAspect)
-        planeHeight = targetPlaneHeight * targetAspect / aspect_ratio;
-    cam.image_plane_height = planeHeight;
-    cam.max_depth = 6;
-    cam.samples_per_pixel = std::max(1, samples_per_pixel);
-    cam.image_width = image_width;
-    cam.aspect_ratio = aspect_ratio;
+    float outsidePlaneHeight = 1.45f;
+    float insidePlaneHeight = 1.40f;
+    if (aspect_ratio < targetAspect) {
+        const float widen = targetAspect / aspect_ratio;
+        outsidePlaneHeight *= widen;
+        insidePlaneHeight *= widen;
+    }
 
-    cam.bloom.enabled = true;
-    cam.bloom.threshold = 1.05f;
-    cam.bloom.strength = 0.62f;
-    cam.bloom.sigma = 2.2f;
-    cam.bloom.levels = 3;
+    const int samples = std::max(1, samples_per_pixel);
+    const auto configureCamera = [&](PerspectiveCamera& camera, float planeHeight) {
+        camera.image_plane_height = planeHeight;
+        camera.samples_per_pixel = samples;
+        camera.image_width = image_width;
+        camera.aspect_ratio = aspect_ratio;
+        camera.bloom.enabled = true;
+        camera.bloom.threshold = 1.05f;
+        camera.bloom.strength = 0.62f;
+        camera.bloom.sigma = 2.2f;
+        camera.bloom.levels = 3;
+    };
+    configureCamera(outsideCam, outsidePlaneHeight);
+    configureCamera(insideCam, insidePlaneHeight);
 
-    const Vec3 viewForward = unit_vector(cam.lookat - cam.lookfrom);
-    const float horizontalHalfTan =
-        (planeHeight * aspect_ratio * 0.5f) / cam.focal_length;
-    const float horizontalHalfAngle = std::atan(horizontalHalfTan);
-    const float skyHalfAzimuth = horizontalHalfAngle * 1.25f;
+    // The sky plate has to cover both cameras. Center it on the outside
+    // camera's forward direction and widen its azimuth to cover the wider
+    // inside lens as well.
+    const Vec3 viewForward = unit_vector(outsideCam.lookat - outsideCam.lookfrom);
+    const float outsideHalfTan =
+        (outsidePlaneHeight * aspect_ratio * 0.5f) / outsideCam.focal_length;
+    const float insideHalfTan =
+        (insidePlaneHeight * aspect_ratio * 0.5f) / insideCam.focal_length;
+    const float skyHalfAzimuth =
+        std::atan(std::max(outsideHalfTan, insideHalfTan)) * 1.08f;
     const float skyTopElevation = 28.0f * kPi / 180.0f;
 
     auto skyPlate = std::make_shared<SkyPlate>();
@@ -454,5 +484,6 @@ void render_snowman_pond_scene(int image_width, float aspect_ratio,
     };
 
     build_bvh(scene.objects);
-    cam.render(scene, "snowman_pond.png");
+    outsideCam.render(scene, "snowman_pond.png");
+    insideCam.render(scene, "snowman_pond_inside.png");
 }

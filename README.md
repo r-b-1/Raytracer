@@ -27,7 +27,27 @@ cmake --build buildVCPkg
 
 With no size flags the images are 1000×1000. Passing only `--width` or only `--height` keeps the image square. `--aspect` overrides that ratio.
 
-Running the program renders three scenes. The test scene uses every shader and is drawn with both the orthographic and the perspective camera. The snowman is an original scene. The Rubik's cube has colored mirror tiles. The three faces turned toward the camera are the ones that are lit, and a mirror stands behind the cube.
+Running the program with no `--scene` option renders five scenes:
+
+| `--scene` value | Output | Contents |
+|---|---|---|
+| `comparison` | `raytrace.png` | Ray tracer half of the ray tracer / OpenGL comparison |
+| `snowman` | `snowman.png` | Original snowman on its teal ground under a sun |
+| `snowman_pond` | `snowman_pond.png` (outside the globe), `snowman_pond_inside.png` (inside the globe) | A snow globe containing the snowman on a frozen pond at night: snowbanks, two wooden posts, a glowing string of Christmas lights, and a two-sided frosted glass globe |
+| `rubiks` | `rubiks.png` | Rubik's cube with colored mirror tiles and a mirror behind it |
+| `test` | `scene_perspective.png`, `scene_orthographic.png` | Every shader, drawn with both cameras |
+
+Use `--scene <name>` to render just one, or `--scene all` (the default) to render everything. The comparison scene renders at 16 rays per pixel unless `--rpp` is given; the snowman and Rubik scenes default to 1, the test scene to 100, and the snowman pond scene to 16.
+
+For the snow globe hero renders:
+
+```
+./buildVCPKg/main --scene snowman_pond --width 1600 --height 1000 --rpp 16
+```
+
+`snowman_pond` builds one `Scene` and renders it from two cameras. The outside camera looks at the globe sitting in the snow; the inside camera sits within the glass and looks across the pond. The globe uses `DielectricShader` with separate outer and inner surface properties: clear glass on entry so the snowman, pond, and lights stay readable from outside, and a rougher, cloudier interior face so the inside view gets the frosted, snowstorm-like backdrop. Its snow material adds wrapped diffuse lighting and a backlit subsurface-scattering lobe, the pond uses a Fresnel ice shader with procedural frost, and the bulbs are HDR emitters with a multi-scale bloom pass.
+
+The night-sky plate is a public-domain NOAA photograph of the aurora over frozen Lake Superior, cropped to the sky. It is not a Duluth photograph; attribution and source details are in [`assets/sky/ATTRIBUTION.md`](assets/sky/ATTRIBUTION.md). If the image is missing, the scene falls back to a procedural dark blue gradient.
 
 ## OpenGL controls
 
