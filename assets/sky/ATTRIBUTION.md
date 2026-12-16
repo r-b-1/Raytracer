@@ -12,5 +12,4 @@ Photo Library's *Small World* collection.
 - **License:** Public domain (U.S. Government work, NOAA).
 
 The crop removes the frozen lake and foreground, leaving the aurora, stars, and
-the sky immediately above the horizon. It was chosen as a Lake Superior night
-sky; it was not photographed in Duluth.
+the sky immediately above the horizon.
