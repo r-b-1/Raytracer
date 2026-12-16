@@ -25,6 +25,16 @@ namespace {
 
 constexpr float kPi = 3.14159265358979323846f;
 
+// The pedestal raises the snow globe's interior above the outside snow. The
+// interior snow floor sits at kBaseTopY and the wooden top is a few thousandths
+// below it, leaving a visible wooden rim outside the glass.
+constexpr float kBaseTopY = 0.64f;
+constexpr float kBaseWoodTopY = 0.632f;
+constexpr float kPlinthHeight = 0.22f;
+constexpr float kBasePlinthRadius = 8.78f;
+constexpr float kBaseDrumRadius = 8.42f;
+constexpr float kInteriorSnowRadius = 7.855f;
+
 constexpr float kIceY = 0.012f;
 constexpr float kPondRadiusX = 4.45f;
 constexpr float kPondRadiusZ = 4.05f;
@@ -40,16 +50,16 @@ constexpr float kCableEndY = 3.98f;
 constexpr float kBulbRadius = 0.074f;
 constexpr float kBulbHang = 0.065f;
 
-// Glass globe that turns the pond into a snow globe. Its lower portion sinks
-// below the snow plane, which hides the bottom and makes the snow itself the
-// globe's base.
+// Glass globe that turns the pond into a snow globe. It sits on the pedestal:
+// at y = kBaseTopY its cross-section matches the interior snow disc, and the
+// lower half is hidden inside the pedestal and outside snow.
 constexpr float kGlobeRadius = 8.0f;
-const Point3 kGlobeCenter(0.0f, 1.5f, 0.0f);
+const Point3 kGlobeCenter(0.0f, kBaseTopY + 1.5f, 0.0f);
 
 // The original snowman scene sits with its bottom snowball centered at local
 // y = 0 and its base touching the old ground at y = -0.5. Adding this offset
-// puts the same snowman, at the same scale, on the ice.
-const Point3 kSnowmanOffset(0.0f, kIceY + 0.5f, 1.0f);
+// puts the same snowman, at the same scale, on the raised ice inside the globe.
+const Point3 kSnowmanOffset(0.0f, kBaseTopY + kIceY + 0.5f, 1.0f);
 
 Color night_gradient(const Vec3& direction) {
     const float t = std::clamp(unit_vector(direction).y(), 0.0f, 1.0f);
@@ -185,6 +195,76 @@ void add_cylinder(Scene& scene, const Point3& base, float radius, float height,
     }
 }
 
+// Flat circular fan, normal pointing up. Used for the snow floor on top of the
+// snow-globe pedestal.
+void add_disc(Scene& scene, const Point3& center, float radius, int sides,
+              const std::shared_ptr<Shader>& shader) {
+    for (int i = 0; i < sides; ++i) {
+        const float a0 = 2.0f * kPi * static_cast<float>(i) / sides;
+        const float a1 = 2.0f * kPi * static_cast<float>(i + 1) / sides;
+        const Point3 p0(center.x() + radius * std::cos(a0), center.y(),
+                        center.z() + radius * std::sin(a0));
+        const Point3 p1(center.x() + radius * std::cos(a1), center.y(),
+                        center.z() + radius * std::sin(a1));
+        scene.objects.push_back(
+            std::make_shared<Triangle>(center, p1, p0, shader));
+    }
+}
+
+// Cone with its circular base centred at baseCenter and its apex height above.
+void add_cone(Scene& scene, const Point3& baseCenter, float radius, float height,
+              int sides, const std::shared_ptr<Shader>& shader,
+              bool capBottom = true) {
+    const Point3 apex(baseCenter.x(), baseCenter.y() + height, baseCenter.z());
+    std::vector<Point3> ring;
+    ring.reserve(sides);
+    for (int i = 0; i < sides; ++i) {
+        const float angle = 2.0f * kPi * static_cast<float>(i) / sides;
+        ring.emplace_back(baseCenter.x() + radius * std::cos(angle),
+                          baseCenter.y(),
+                          baseCenter.z() + radius * std::sin(angle));
+    }
+    for (int i = 0; i < sides; ++i) {
+        const int next = (i + 1) % sides;
+        scene.objects.push_back(
+            std::make_shared<Triangle>(ring[i], ring[next], apex, shader));
+        if (capBottom) {
+            scene.objects.push_back(
+                std::make_shared<Triangle>(baseCenter, ring[next], ring[i], shader));
+        }
+    }
+}
+
+// A stylized snow-dusted evergreen: a wooden trunk using the post material and
+// four overlapping needle tiers, each with a white cone of snow on top.
+void add_pine_tree(Scene& scene, const Point3& base, float scale,
+                   const std::shared_ptr<Shader>& wood,
+                   const std::shared_ptr<Shader>& needles,
+                   const std::shared_ptr<Shader>& snow) {
+    const float trunkHeight = 1.25f * scale;
+    add_cylinder(scene, base, 0.18f * scale, trunkHeight, 8, wood);
+
+    for (int tier = 0; tier < 4; ++tier) {
+        const float tierBaseY =
+            base.y() + (0.85f + static_cast<float>(tier) * 1.08f) * scale;
+        const float tierRadius =
+            (1.65f - static_cast<float>(tier) * 0.28f) * scale;
+        const float tierHeight =
+            (1.95f - static_cast<float>(tier) * 0.06f) * scale;
+        const Point3 tierBase(base.x(), tierBaseY, base.z());
+
+        add_cone(scene, tierBase, tierRadius, tierHeight, 16, needles);
+
+        // Snow covers the upper portion of each tier and droops slightly wider
+        // than the needles underneath, like snow on branches.
+        const Point3 snowBase(base.x(),
+                              tierBaseY + 0.42f * tierHeight,
+                              base.z());
+        add_cone(scene, snowBase, 0.72f * tierRadius, 0.62f * tierHeight,
+                 16, snow, false);
+    }
+}
+
 std::shared_ptr<SnowShader> make_snow_shader(
     const Color& baseColor, float specularStrength,
     const std::vector<std::shared_ptr<Light>>& lights,
@@ -267,16 +347,18 @@ void render_snowman_pond_scene(int image_width, float aspect_ratio,
     // along the snowman's right edge. A faint front fill keeps the face and
     // coal details readable.
     lights.push_back(std::make_shared<PointLight>(
-        Point3(-5.0f, 9.0f, -7.0f), Color(0.50f, 0.68f, 1.05f), 19.0f));
+        Point3(-5.0f, 9.0f + kBaseTopY, -7.0f),
+        Color(0.50f, 0.68f, 1.05f), 19.0f));
     lights.push_back(std::make_shared<PointLight>(
-        Point3(3.5f, 4.0f, 8.0f), Color(0.09f, 0.125f, 0.22f), 14.0f));
+        Point3(3.5f, 4.0f + kBaseTopY, 8.0f),
+        Color(0.09f, 0.125f, 0.22f), 14.0f));
 
     // Lay out the swag now so every material below receives the complete list
     // of lights. Shaders keep a copy of the light list at construction time.
     const float sag = kCableEndY - kCableLowY;
     const float catenaryScale = solve_catenary_scale(kPostX, sag);
     auto cableY = [catenaryScale](float x) {
-        return kCableLowY + catenaryScale
+        return kBaseTopY + kCableLowY + catenaryScale
              * (std::cosh(x / catenaryScale) - 1.0f);
     };
 
@@ -320,6 +402,10 @@ void render_snowman_pond_scene(int image_width, float aspect_ratio,
     auto iceMaterial = std::make_shared<IceShader>(
         Color(0.075f, 0.13f, 0.21f), Color(0.88f, 0.93f, 1.0f),
         0.14f, kPondRadiusX, kPondRadiusZ, lights);
+    auto pineNeedles = std::make_shared<BlinnPhongShader>(
+        Color(0.045f, 0.16f, 0.075f), lights,
+        Color(0.35f, 0.48f, 0.38f), 20.0f, 0.12f);
+    auto snowCap = make_snow_shader(Color(0.86f, 0.91f, 0.98f), 0.30f, lights);
 
     // ---------------------------------------------------------------------
     // Ground snow and the frozen pond
@@ -348,33 +434,73 @@ void render_snowman_pond_scene(int image_width, float aspect_ratio,
             hill.radius, groundSnow));
     }
 
-    // Elliptical pond as a fan slightly above the snow so the two never
-    // z-fight. Winding is (center, next, current) so the normal points up.
-    const Point3 iceCenter(0.0f, kIceY, 0.0f);
+    // ---------------------------------------------------------------------
+    // Snow-globe pedestal and interior snow floor
+    // ---------------------------------------------------------------------
+    // Two stacked wooden drums, using the same wood material as the posts.
+    add_cylinder(scene, Point3(0.0f, 0.0f, 0.0f), kBasePlinthRadius,
+                 kPlinthHeight, 64, wood);
+    add_cylinder(scene, Point3(0.0f, kPlinthHeight, 0.0f), kBaseDrumRadius,
+                 kBaseWoodTopY - kPlinthHeight, 64, wood);
+
+    // Snow floor on top of the pedestal, inside the globe. Its radius matches
+    // the globe's cross-section at the pedestal top, leaving the wooden rim
+    // visible around the outside of the glass.
+    add_disc(scene, Point3(0.0f, kBaseTopY, 0.0f), kInteriorSnowRadius,
+             kPondSegments, groundSnow);
+
+    // Elliptical pond as a fan slightly above the interior snow so the two
+    // never z-fight. Winding is (center, next, current) so the normal is up.
+    const float floorIceY = kBaseTopY + kIceY;
+    const Point3 iceCenter(0.0f, floorIceY, 0.0f);
     for (int i = 0; i < kPondSegments; ++i) {
         const float a0 = 2.0f * kPi * static_cast<float>(i) / kPondSegments;
         const float a1 = 2.0f * kPi * static_cast<float>(i + 1) / kPondSegments;
-        const Point3 p0(kPondRadiusX * std::cos(a0), kIceY,
+        const Point3 p0(kPondRadiusX * std::cos(a0), floorIceY,
                         kPondRadiusZ * std::sin(a0));
-        const Point3 p1(kPondRadiusX * std::cos(a1), kIceY,
+        const Point3 p1(kPondRadiusX * std::cos(a1), floorIceY,
                         kPondRadiusZ * std::sin(a1));
         scene.objects.push_back(
             std::make_shared<Triangle>(iceCenter, p1, p0, iceMaterial));
     }
 
     // ---------------------------------------------------------------------
+    // Snow-dusted pine trees outside the globe (trunks reuse post wood)
+    // ---------------------------------------------------------------------
+    struct Pine {
+        float x;
+        float z;
+        float scale;
+    };
+    const std::array<Pine, 8> pines = {{
+        {-11.4f, -2.0f, 1.05f},
+        {-13.5f, 1.8f, 0.85f},
+        {-10.4f, 4.6f, 0.62f},
+        {-10.6f, -9.2f, 0.95f},
+        {11.3f, -2.3f, 1.10f},
+        {13.8f, 1.4f, 0.86f},
+        {10.6f, 4.7f, 0.60f},
+        {10.8f, -9.5f, 1.00f},
+    }};
+    for (const Pine& pine : pines) {
+        add_pine_tree(scene, Point3(pine.x, 0.0f, pine.z), pine.scale,
+                      wood, pineNeedles, snowCap);
+    }
+
+    // ---------------------------------------------------------------------
     // Posts, swag, and bulbs
     // ---------------------------------------------------------------------
     for (float side : {-1.0f, 1.0f}) {
-        const Point3 base(side * kPostX, 0.0f, kPostZ);
+        const Point3 base(side * kPostX, kBaseTopY, kPostZ);
         add_cylinder(scene, base, kPostRadius, kPostHeight, 12, wood);
 
         // Small snow drift at the foot of each post.
         scene.objects.push_back(std::make_shared<Sphere>(
-            Point3(side * kPostX, -0.28f, kPostZ), 0.45f, groundSnow));
+            Point3(side * kPostX, kBaseTopY - 0.28f, kPostZ), 0.45f, groundSnow));
 
         // Snow cap sitting on each post top.
-        const Point3 capCenter(side * kPostX, kPostHeight + 0.01f, kPostZ);
+        const Point3 capCenter(side * kPostX, kBaseTopY + kPostHeight + 0.01f,
+                               kPostZ);
         scene.objects.push_back(std::make_shared<Sphere>(
             capCenter, 0.22f,
             make_snow_shader(Color(0.86f, 0.91f, 0.98f), 0.35f, lights,
@@ -426,8 +552,8 @@ void render_snowman_pond_scene(int image_width, float aspect_ratio,
     outsideCam.max_depth = 8;
 
     PerspectiveCamera insideCam;
-    insideCam.lookfrom = Point3(4.0f, 2.2f, 4.1f);
-    insideCam.lookat = Point3(0.0f, 1.6f, 0.0f);
+    insideCam.lookfrom = Point3(4.0f, kBaseTopY + 2.2f, 4.1f);
+    insideCam.lookat = Point3(0.0f, kBaseTopY + 1.6f, 0.0f);
     insideCam.focal_length = 1.2f;
     insideCam.max_depth = 8;
 
