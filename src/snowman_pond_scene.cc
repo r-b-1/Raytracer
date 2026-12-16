@@ -43,8 +43,8 @@ constexpr float kBulbHang = 0.065f;
 // Glass globe that turns the pond into a snow globe. Its lower portion sinks
 // below the snow plane, which hides the bottom and makes the snow itself the
 // globe's base.
-constexpr float kGlobeRadius = 7.0f;
-const Point3 kGlobeCenter(0.0f, 3.5f, 0.0f);
+constexpr float kGlobeRadius = 8.0f;
+const Point3 kGlobeCenter(0.0f, 1.5f, 0.0f);
 
 // The original snowman scene sits with its bottom snowball centered at local
 // y = 0 and its base touching the old ground at y = -0.5. Adding this offset
@@ -239,6 +239,16 @@ void add_original_snowman(
         offset + Point3(-0.2f, 1.33f, -0.8f), 0.1f, coal));
     scene.objects.push_back(std::make_shared<Sphere>(
         offset + Point3(0.0f, 1.2f, -0.83f), 0.1f, carrot));
+    scene.objects.push_back(std::make_shared<Sphere>(
+        offset + Point3(0.0f, 1.2f, -0.73f), 0.07f, carrot));
+    scene.objects.push_back(std::make_shared<Sphere>(
+        offset + Point3(0.0f, 1.2f, -0.67f), 0.06f, carrot));
+    scene.objects.push_back(std::make_shared<Sphere>(
+        offset + Point3(0.0f, 1.2f, -0.59f), 0.05f, carrot));
+    scene.objects.push_back(std::make_shared<Sphere>(
+        offset + Point3(0.0f, 1.2f, -0.52f), 0.04f, carrot));
+    scene.objects.push_back(std::make_shared<Sphere>(
+        offset + Point3(0.0f, 1.2f, -0.45f), 0.03f, carrot));
 }
 
 } // namespace
@@ -410,13 +420,13 @@ void render_snowman_pond_scene(int image_width, float aspect_ratio,
     // Cameras: one Scene, two shots (outside the globe and inside it)
     // ---------------------------------------------------------------------
     PerspectiveCamera outsideCam;
-    outsideCam.lookfrom = Point3(0.0f, 3.45f, 20.0f);
+    outsideCam.lookfrom = Point3(0.0f, 3.45f, 30.0f);
     outsideCam.lookat = Point3(0.0f, 4.2f, 0.0f);
     outsideCam.focal_length = 2.2f;
     outsideCam.max_depth = 8;
 
     PerspectiveCamera insideCam;
-    insideCam.lookfrom = Point3(0.3f, 2.2f, 6.1f);
+    insideCam.lookfrom = Point3(4.0f, 2.2f, 4.1f);
     insideCam.lookat = Point3(0.0f, 1.6f, 0.0f);
     insideCam.focal_length = 1.2f;
     insideCam.max_depth = 8;
