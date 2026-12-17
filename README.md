@@ -79,7 +79,7 @@ Another feature that makes the Christmas lights more realistic is bloom post-pro
 
 My implementation performs a bright pass over the framebuffer. This finds pixels above a chosen brightness threshold (`1.05`) and creates a new image containing their excess brightness. The raytracer then downsamples that image into layers at 1/2, 1/4, and 1/8 of the original resolution, each blurred with a Gaussian blur that distributes the glowing brightness to nearby pixels using weighted contributions. Using multiple layers gives both a close, concentrated glow around the bulb and a wider, softer halo. Finally, bilinear interpolation scales each blurred layer back to the original resolution and adds it to the framebuffer. I found this pyramid-blur method online as a cheaper alternative to other bloom approaches.
 
-![Bloom comparison](figures/fig2_bloom.png)
+![Bloom comparison](bloom_example.png)
 
 ### Sky image and directional mapping
 
@@ -87,7 +87,7 @@ For the background of the snowman pond scene I found an image of the northern li
 
 The main reason I added this was so reflected rays could use the sky too, allowing the northern lights to appear in the pond's reflection and in the snow globe's glass.
 
-![Sky plate direction-to-UV mapping](figures/fig6_sky_mapping.png)
+![Sky plate direction-to-UV mapping](sky_example.png)
 
 ### Frozen pond shader
 
@@ -95,7 +95,7 @@ For the pond I created a custom ice shader with reflection, diffuse lighting, sp
 
 To make the frozen pond more realistic, I also used procedural noise based on world-space coordinates to create white frost patterns on the ice. I increased the amount of frost around the edges of the pond to simulate a shallow shoreline where snow is visible beneath the ice. Frosted areas are lighter and mostly diffuse, while clear non-frosted areas keep sharper reflections and specular highlights.
 
-![Frozen pond Fresnel comparison](figures/fig1_pond_fresnel.png)
+![Frozen pond Fresnel comparison](ice_example.png)
 
 ### Snow shader and approximate subsurface scattering
 
@@ -103,7 +103,7 @@ One material that also received an upgrade was the snow. Instead of my default L
 
 For the subsurface-scattering approximation, the raytracer calculates the chord length through the sphere from the light direction. This chord represents the distance light would have to travel through the snowball. Exponential attenuation then determines how much light remains after traveling that distance. The effect is most visible near the edges of the snowman, where the distance through the snow is shorter; the edges of the snowman's spheres glow slightly with the colors of the bulbs.
 
-![Snow scattering comparison](figures/fig5_snow_scattering.png)
+![Snow scattering comparison](snow_example.png)
 
 ### Two-sided dielectric snow-globe shader
 
@@ -111,7 +111,7 @@ The final piece of the scene was the dielectric shader used for the inside and o
 
 One of the most important features of this shader and the scene as a whole is the ability to assign different roughness and cloudiness values to the inside and outside faces of the globe. This lets the outside camera view the inside of the globe with clear glass, delicate refractions of the lights, and distortions around the edges. The inside view uses much higher roughness and cloudiness, creating more distortion and white patterns in the glass that give the illusion of being inside a snowstorm. Roughness is implemented by randomly perturbing the surface normal before calculating reflection and refraction, while cloudiness blends transmitted light with a directly illuminated scattering color and procedurally generated noise for the random, frosted look.
 
-![Two-sided snow-globe dielectric comparison](figures/fig7_dielectric_snowglobe.png)
+![Two-sided snow-globe dielectric comparison](dielectric_example.png)
 
 All figures above are rendered with this ray tracer and reproduced in `figures/`; the unlabelled raw renders are in `figures/raw/`. Attribution for the sky photograph is in `assets/sky/ATTRIBUTION.md`.
 
